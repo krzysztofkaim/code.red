@@ -1,0 +1,40 @@
+<config>
+{
+  "langs": ["en", "pl"],
+  "title": "Tide",
+  "description": "A small sea drawn by WebGPU, compiled by code.red.",
+  "themeColor": "#07202b",
+  "late": ["about"],
+  "inlineStyles": true,
+  "state": {
+    "paused": false,
+    "pauseLabel": "Pause",
+    "waves": 4,
+    "noGpu": false,
+    "aboutOpen": false
+  }
+}
+</config>
+
+<style src="../styles/tide.css" />
+<client src="../client/tide.js" />
+<shader name="sea" src="../shaders/shared.wgsl ../shaders/sea.wgsl" />
+
+<template>
+  <main>
+    <red-include src="../components/header.codered" />
+    <canvas r:gpu="sea" aria-label="Animated sea"></canvas>
+    <p class="notice" r:show="noGpu">This browser has no WebGPU, so the sea stays still.</p>
+    <div class="controls">
+      <button type="button" r:click="togglePause" r:pressed="paused" r:text="pauseLabel">Pause</button>
+      <button type="button" r:click="fewer" aria-label="Fewer waves">−</button>
+      <output translate="no" r:text="waves">4</output>
+      <button type="button" r:click="more" aria-label="More waves">+</button>
+      <button type="button" r:click="toggleAbout" r:expanded="aboutOpen" aria-controls="about">About</button>
+    </div>
+    <section id="about" r:show="aboutOpen" r:ref="about">
+      <h2>One triangle, up to {{sea.maxWaves}} waves</h2>
+      <p>The sea is a single triangle. Everything you see is worked out in its <a href="https://www.w3.org/TR/WGSL/">fragment shader</a>.</p>
+    </section>
+  </main>
+</template>

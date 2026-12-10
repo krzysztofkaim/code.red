@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A shader minifies wrongly
+    url: https://github.com/krzysztofkaim/wgslim/issues
+    about: The WGSL optimizer is developed as wgslim; if it happens there too, please report it there

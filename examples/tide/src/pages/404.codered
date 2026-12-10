@@ -1,0 +1,13 @@
+<config>
+{ "langs": ["en"], "title": "Not found", "output": "404.html", "themeColor": "#07202b" }
+</config>
+
+<style src="../styles/tide.css" />
+<client src="../client/nothing.js" />
+
+<template>
+  <main>
+    <h1>Nothing here</h1>
+    <p><a href="/">Back to the sea</a></p>
+  </main>
+</template>

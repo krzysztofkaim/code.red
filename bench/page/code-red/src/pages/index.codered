@@ -1,0 +1,18 @@
+<config>
+{ "title": "Controls", "description": "The same page, built several ways.", "state": { "paused": false, "pauseLabel": "Pause", "waves": 4, "aboutOpen": false } }
+</config>
+
+<client src="../client/controls.js" />
+
+<template>
+  <main>
+    <h1>Controls</h1>
+    <p>Text that never changes.</p>
+    <button type="button" r:click="togglePause" r:pressed="paused" r:text="pauseLabel">Pause</button>
+    <button type="button" r:click="fewer" aria-label="Fewer waves">−</button>
+    <output r:text="waves">4</output>
+    <button type="button" r:click="more" aria-label="More waves">+</button>
+    <button type="button" r:click="toggleAbout" r:expanded="aboutOpen" aria-controls="about">About</button>
+    <section id="about" r:show="aboutOpen"><p>Shown on request.</p></section>
+  </main>
+</template>

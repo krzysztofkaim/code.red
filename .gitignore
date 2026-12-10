@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.code-red/
+.astro/
+*.log
+.DS_Store

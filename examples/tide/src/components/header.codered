@@ -1,0 +1,6 @@
+<template>
+  <header>
+    <h1>Tide</h1>
+    <nav aria-label="Language"><a href="/" hreflang="en" translate="no">English</a> <a href="/pl/" hreflang="pl" translate="no">Polski</a></nav>
+  </header>
+</template>

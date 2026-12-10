@@ -1,0 +1,33 @@
+{
+  "name": "code.red",
+  "version": "0.5.0",
+  "private": true,
+  "description": "A static-first web compiler that fits the first paint in one round trip: named DOM bindings without a runtime, fingerprinted ES modules, WebGPU shaders and checked translations. No dependencies.",
+  "license": "MIT",
+  "author": "Krzysztof Kaim (https://github.com/krzysztofkaim)",
+  "homepage": "https://github.com/krzysztofkaim/code.red#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/krzysztofkaim/code.red.git"
+  },
+  "bugs": "https://github.com/krzysztofkaim/code.red/issues",
+  "type": "module",
+  "exports": {
+    ".": "./src/compiler.mjs"
+  },
+  "bin": {
+    "code-red": "./bin/code-red.mjs"
+  },
+  "engines": {
+    "bun": ">=1.3.0",
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "bun bin/code-red.mjs dev --project examples/tide",
+    "preview": "bun run build && bun bin/code-red.mjs preview --project examples/tide",
+    "build": "bun bin/code-red.mjs build --project examples/tide",
+    "test": "bun test tests",
+    "reproducible": "bun scripts/reproducible.mjs examples/tide",
+    "verify": "bun run test && bun run build && bun run reproducible"
+  }
+}

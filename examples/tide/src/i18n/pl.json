@@ -1,0 +1,14 @@
+{
+  "Tide": "Przypływ",
+  "A small sea drawn by WebGPU, compiled by code.red.": "Małe morze rysowane przez WebGPU, skompilowane przez code.red.",
+  "Language": "Język",
+  "Animated sea": "Animowane morze",
+  "This browser has no WebGPU, so the sea stays still.": "Ta przeglądarka nie ma WebGPU, więc morze stoi w miejscu.",
+  "Pause": "Pauza",
+  "Play": "Graj",
+  "Fewer waves": "Mniej fal",
+  "More waves": "Więcej fal",
+  "About": "Opis",
+  "One triangle, up to {{sea.maxWaves}} waves": "Jeden trójkąt, do {{sea.maxWaves}} fal",
+  "The sea is a single triangle. Everything you see is worked out in its <a href=\"https://www.w3.org/TR/WGSL/\">fragment shader</a>.": "Morze to jeden trójkąt. Wszystko, co widać, liczy jego <a href=\"https://www.w3.org/TR/WGSL/\">shader fragmentów</a>."
+}

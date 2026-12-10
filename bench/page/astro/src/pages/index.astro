@@ -1,0 +1,28 @@
+---
+import Page from '../widgets/Page.astro';
+---
+<Page>
+  <button type="button" id="pause" aria-pressed="false">Pause</button>
+  <button type="button" id="fewer" aria-label="Fewer waves">−</button>
+  <output id="waves">4</output>
+  <button type="button" id="more" aria-label="More waves">+</button>
+  <button type="button" id="toggle" aria-expanded="false" aria-controls="about">About</button>
+  <section id="about" hidden><p>Shown on request.</p></section>
+  <script>
+    const at = (id: string) => document.getElementById(id)!;
+    const pause = at('pause'), output = at('waves'), toggle = at('toggle'), about = at('about');
+    let paused = false, waves = 4;
+    pause.addEventListener('click', () => {
+      paused = !paused;
+      pause.setAttribute('aria-pressed', String(paused));
+      pause.textContent = paused ? 'Play' : 'Pause';
+    });
+    const set = (count: number) => { waves = Math.min(8, Math.max(1, count)); output.textContent = String(waves); };
+    at('fewer').addEventListener('click', () => set(waves - 1));
+    at('more').addEventListener('click', () => set(waves + 1));
+    toggle.addEventListener('click', () => {
+      about.hidden = !about.hidden;
+      toggle.setAttribute('aria-expanded', String(!about.hidden));
+    });
+  </script>
+</Page>

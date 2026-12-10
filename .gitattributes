@@ -1,0 +1,3 @@
+* text=auto eol=lf
+*.codered linguist-language=HTML linguist-detectable
+bench/** linguist-vendored
