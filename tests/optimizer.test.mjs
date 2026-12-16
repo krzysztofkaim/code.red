@@ -130,3 +130,11 @@ test('WGSL minifier shortens names inside the module: never members, attributes,
   assert.match(out, /var<uniform>gain:f32/);
   assert.doesNotMatch(out, /helper|scale|doubled|value|input|length/);
 });
+
+test('preserveNames keeps the chosen constants readable and shortens the rest', () => {
+  const source = 'const WAVES = 4; const FOAM = 2; @fragment fn fs() -> @location(0) vec4f { return vec4f(f32(WAVES * WAVES * FOAM * FOAM)); }';
+  const plain = optimizeWGSL(source).code, kept = optimizeWGSL(source, { preserveNames: ['WAVES'] }).code;
+  assert.doesNotMatch(plain, /WAVES|FOAM/);
+  assert.match(kept, /const WAVES=4/);
+  assert.doesNotMatch(kept, /FOAM/);
+});

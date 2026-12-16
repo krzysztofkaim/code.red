@@ -222,3 +222,24 @@ test('inlineStyles puts the stylesheet in the HTML and its hash, not an exceptio
     await assert.rejects(compileProject(root), /start at the root, not a\.svg/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('private modules merge only in production and cannot be shared outside a bundle', { skip: !globalThis.Bun?.build }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'code-red-group-'));
+  try {
+    const pages = join(root, 'src/pages'), client = join(root, 'src/client');
+    await mkdir(pages, { recursive: true });
+    await mkdir(client);
+    await writeFile(join(pages, 'index.codered'), '<config>{"title":"Home","bundles":{"../client/app.js":["./private.js"]}}</config><client src="../client/app.js" /><template><p>Home</p></template>');
+    await writeFile(join(client, 'app.js'), "import { go } from './private.js'; export function setup(){ return go() }");
+    await writeFile(join(client, 'private.js'), "export const go = () => import('./late.js');");
+    await writeFile(join(client, 'late.js'), 'export const value = 42;');
+    const debug = await compileProject(root, { minify: false });
+    assert.ok(debug.assets.some(n => n.startsWith('private.')));
+    const prod = await compileProject(root);
+    assert.ok(!prod.assets.some(n => n.startsWith('private.')));
+    assert.deepEqual(prod.modules[prod.assets.find(n => n.startsWith('app.'))].dynamic,
+      [prod.assets.find(n => n.startsWith('late.'))]);
+    await writeFile(join(client, 'late.js'), "export { go } from './private.js';");
+    await assert.rejects(compileProject(root), /Private bundle member imported outside/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

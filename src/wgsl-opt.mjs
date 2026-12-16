@@ -30,12 +30,12 @@ export function analyzeWGSL(source) {
 
 /**
  * Entry points, overrides, resource bindings and struct members keep their names: the page's JavaScript may use them.
- * @param {{ deadCode?: boolean, minify?: boolean }} options `minify: false` leaves names and literals as written
+ * @param {{ deadCode?: boolean, minify?: boolean, preserveNames?: string[] }} options `minify: false` leaves names and literals as written
  */
-export function optimizeWGSL(source, { deadCode = true, minify = true } = {}) {
+export function optimizeWGSL(source, { deadCode = true, minify = true, preserveNames = [] } = {}) {
   const before = analyzeWGSL(source), { tokens, items, free } = before.module;
   const kept = deadCode ? items.filter(item => before.live.has(item)) : items;
-  const code = print(shorten(tokens, items, kept, free, minify));
+  const code = print(shorten(tokens, items, kept, free, minify, new Set(preserveNames)));
   const after = analyzeWGSL(code);
   if (after.entrypoints.join() !== before.entrypoints.join()) throw Error('WGSL optimizer changed entrypoints');
   return {
@@ -48,9 +48,9 @@ export function optimizeWGSL(source, { deadCode = true, minify = true } = {}) {
 }
 
 /** The tokens of the kept items, written as short as they mean the same. */
-function shorten(tokens, items, kept, free, minify) {
+function shorten(tokens, items, kept, free, minify, preserved) {
   const names = new Map(), renamed = new Map();
-  if (minify) rename(kept, item => !item.root, free, names);
+  if (minify) rename(kept, item => !item.root && !preserved.has(nameOf(item)), free, names);
   for (const [declaration, name] of names) for (const i of declaration.tokens) renamed.set(i, name);
   const declared = declaredNames(items);
   const out = [];

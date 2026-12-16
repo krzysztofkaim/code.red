@@ -61,6 +61,8 @@ Other folders under `src` are named as you like. Files are referred to by relati
 | `inlineStyles` | `true` puts the stylesheet inside the HTML and its hash into the policy of `_headers`. URLs in it must start with `/` |
 | `late` | Modules never fetched ahead, by file name without extension |
 | `output` | A file name such as `404.html`, in place of a route |
+| `bundles` | Modules merged into the one that imports them, [see below](#merged-modules) |
+| `wgslPreserve` | Shader constants that keep their names, by shader: `{ "sea": ["WAVES"] }` |
 | `wgslSource` | `true` also writes the shaders as authored to `/wgsl.json` |
 
 ### Directives
@@ -101,6 +103,21 @@ export function setup({ get, set, refs, gpuNodes, shaders }) {
 
 Modules may use static imports, `import('./x.js')` and `new URL('./x.js', import.meta.url)`, always with a
 literal relative path.
+
+### Merged modules
+
+A module split into several files for the reader's sake can still travel as one:
+
+```json
+"bundles": { "../client/sea.js": ["./waves.js", "./foam.js"] }
+```
+
+- The module is named relative to the page, its parts relative to the module.
+- Each part is a file beside the module, which imports it statically. Nothing else may import it; the build stops
+  if something does.
+- A part cannot have a version of its own for another language, such as `waves-pl.js`.
+- Dynamic imports and worker URLs inside the parts still lead to files of their own.
+- Only minified builds merge. With `--no-minify`, or under Node, the files stay apart.
 
 ## Languages
 

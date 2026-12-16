@@ -33,7 +33,7 @@ try {
   } else if (command === 'dev' || command === 'preview') {
     await startServer({ root: project, port, dev: command === 'dev', open: args.includes('--open') });
   } else {
-    console.log('code.red v0.5\nUsage: code-red build|dev|preview|analyze --project <folder> [--no-minify] [--port 4322] [--open]\n       code-red perf-check --report measurements.json [--budget performance.budget.json]');
+    console.log('code.red v0.6\nUsage: code-red build|dev|preview|analyze --project <folder> [--no-minify] [--port 4322] [--open]\n       code-red perf-check --report measurements.json [--budget performance.budget.json]');
     if (command !== 'help' && command !== '--help') process.exitCode = 2;
   }
 } catch (error) { console.error('[code.red]', error.stack || error.message); process.exitCode = 1; }

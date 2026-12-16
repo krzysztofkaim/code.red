@@ -265,18 +265,29 @@ export async function compileProject(projectRoot, options = {}) {
   const finalize = { minify, tempDir: join(staging, '.minify') };
 
   /** Rewrites local specifiers to fingerprinted assets, minifies, records graph edges. */
-  async function link(contents, resolveTarget) {
-    const found = scanModuleImports(contents);
+  async function link(contents, resolveTarget, members = new Map()) {
     const refs = [];
     const deps = { static: [], dynamic: [], url: [] };
-    for (const match of found.reverse()) {
-      const target = await resolveTarget(match.value);
-      deps[match.type].push(target);
-      if (match.type === 'static') contents = contents.slice(0, match.start) + './' + target + contents.slice(match.end);
-      else { contents = contents.slice(0, match.start - 1) + `__crRef${refs.length}` + contents.slice(match.end + 1); refs.push('./' + target); }
+    async function rewrite(text) {
+      for (const match of scanModuleImports(text).reverse()) {
+        if (match.type === 'static' && members.has(match.value)) continue;
+        const target = await resolveTarget(match.value);
+        deps[match.type].push(target);
+        if (match.type === 'static') text = text.slice(0, match.start) + './' + target + text.slice(match.end);
+        else { text = text.slice(0, match.start - 1) + `__crRef${refs.length}` + text.slice(match.end + 1); refs.push('./' + target); }
+      }
+      return text;
     }
+    contents = await rewrite(contents);
+    for (const [name, text] of members) members.set(name, await rewrite(text));
     for (const list of Object.values(deps)) list.reverse();
-    return { code: await finalizeModule(contents, refs, finalize), deps };
+    const code = await finalizeModule(contents, refs, finalize, members);
+    if (members.size) {
+      // Tree shaking can remove edges. Record only imports present in the merged output.
+      for (const kind of Object.keys(deps)) deps[kind] = [];
+      for (const { type, value } of scanModuleImports(code)) deps[type].push(value.slice(2));
+    }
+    return { code, deps };
   }
   async function writeAsset(stem, extension, code, deps = { static: [], dynamic: [], url: [] }) {
     const dest = `${stem}.${hash(code)}${extension}`;
@@ -291,6 +302,7 @@ export async function compileProject(projectRoot, options = {}) {
    * that come out the same in every language are one asset (same content, same name).
    */
   async function emitModule(file, lang = null, base = lang, from = null) {
+    if (privateFiles.has(file)) throw Error(`Private bundle member imported outside its group: ${file}`);
     if (lang && lang !== base && !basename(file, extname(file)).endsWith(`-${lang}`)) {
       const sibling = join(dirname(file), `${basename(file, extname(file))}-${lang}${extname(file)}`);
       // (The sibling itself may import its original, for what the languages share: that import is left as it is.)
@@ -301,11 +313,21 @@ export async function compileProject(projectRoot, options = {}) {
     if (inflight.has(key)) throw Error(`Circular ESM import: ${file}`);
     inflight.add(key);
     try {
-      let source = await readFile(file, 'utf8');
-      if (lang && lang !== base) {
+      async function localized(path) {
+        const source = await readFile(path, 'utf8');
+        if (!lang || lang === base) return source;
         const translated = translateCalls(source, await languages.dictionary(lang));
-        source = translated.code;
         for (const text of translated.missing) { if (!missing.has(lang)) missing.set(lang, new Set()); missing.get(lang).add(text); }
+        return translated.code;
+      }
+      const source = await localized(file), members = new Map();
+      for (const name of groups.get(file) ?? []) {
+        if (!/^\.\/[\w-]+\.js$/.test(name) || !scanModuleImports(source).some(m => m.type === 'static' && m.value === name))
+          throw Error(`Bundle member must be a directly imported sibling: ${name} in ${file}`);
+        const member = localFile(file, name, sourceRoot);
+        if (lang !== base && await stat(member.slice(0, -3) + '-' + lang + '.js').catch(() => null))
+          throw Error(`Localized sibling cannot be a private bundle member: ${name}`);
+        members.set(name, await localized(member));
       }
       // Resolve static, dynamic and new URL(…, import.meta.url) relative modules;
       // nonlocal imports are forbidden to keep the zero-dependency, offline-first contract.
@@ -314,7 +336,7 @@ export async function compileProject(projectRoot, options = {}) {
         const dependency = localFile(file, specifier, sourceRoot);
         if (!/\.(m?js)$/.test(dependency)) throw Error(`Only JS modules supported: ${specifier}`);
         return emitModule(dependency, lang, base, file);
-      });
+      }, members);
       const dest = await writeAsset(basename(file, extname(file)), extname(file), code, deps);
       emittedAssets.set(key, dest);
       return dest;
@@ -333,13 +355,26 @@ export async function compileProject(projectRoot, options = {}) {
   }
   const earlyHints = new Map();
 
-  const manifest = { framework: 'code.red', version: '0.5.0', routes: [], assets: [], quality: 'native DPR / no frame cap', optimization: { mode:'semantics-preserving', shaderReports:[], staticElements:0, dynamicElements:0 } };
+  const manifest = { framework: 'code.red', version: '0.6.0', routes: [], assets: [], quality: 'native DPR / no frame cap', optimization: { mode:'semantics-preserving', shaderReports:[], staticElements:0, dynamicElements:0 } };
   // Languages (i18n.mjs): a page naming several ("langs") is built once for each, the first at its own routes, every
   // other under /<lang>/; internal links follow the language they are in. Read every config first, to know the routes.
   const languages = await loadLanguages(sourceRoot);
   const sources = await Promise.all(pages.map(async page => { const source = await readFile(page, 'utf8'); return { page, source, authored: JSON.parse(block(source, 'config', true)) }; }));
   const langsOf = config => config.langs ?? [config.lang ?? 'en'];
   const allLangs = [...new Set(sources.flatMap(s => langsOf(s.authored)))];
+  const groups = new Map(), privateFiles = new Set();
+  if (minify && minifierAvailable()) for (const { page, authored } of sources) {
+    for (const [entry, members] of Object.entries(authored.bundles ?? {})) {
+      const file = localFile(page, entry, sourceRoot);
+      if (groups.has(file) || !Array.isArray(members)) throw Error(`Invalid or duplicate bundle: ${entry}`);
+      groups.set(file, members);
+      for (const name of members) {
+        const member = localFile(file, name, sourceRoot);
+        if (privateFiles.has(member)) throw Error(`Duplicate private bundle member: ${name}`);
+        privateFiles.add(member);
+      }
+    }
+  }
   const routeOf = (page, config) => { const sub = relative(pagesRoot, page).replace(/\.codered$/, ''); return config.output ? `/${config.output}` : sub === 'index' ? '/' : '/' + sub.replace(/(?:\/index)?$/, '') + '/'; };
   const routesIn = lang => new Set(sources.filter(s => langsOf(s.authored).includes(lang) && !s.authored.output).map(s => routeOf(s.page, s.authored)));
   const missing = new Map(), problems = [], wgslCache = new Map(), cssCache = new Map(), inlined = new Set();
@@ -368,10 +403,13 @@ export async function compileProject(projectRoot, options = {}) {
       // A shader may be made of several files, joined in the order given (shared WGSL first): src="a.wgsl b.wgsl".
       const files = await Promise.all(ref.src.trim().split(/\s+/).map(async src => ({ path: src.replace(/^(\.\.\/)+/, ''), source: await readFile(localFile(page, src, sourceRoot), 'utf8') })));
       const wgsl = files.map(f => f.source).join('\n');
-      let optimized = wgslCache.get(wgsl);
+      // A shader editor can expose a few named constants in the compiled module.
+      const preserveNames = config.wgslPreserve?.[ref.name] ?? [];
+      const cacheKey = JSON.stringify(preserveNames) + '\0' + wgsl;
+      let optimized = wgslCache.get(cacheKey);
       if (!optimized) {
-        try { optimized = optimizeWGSL(wgsl); } catch (error) { throw Error(`shader ${ref.name} (${files.map(f => f.path).join(' + ')}): ${error.message}`, { cause: error }); }
-        wgslCache.set(wgsl, optimized);
+        try { optimized = optimizeWGSL(wgsl, { preserveNames }); } catch (error) { throw Error(`shader ${ref.name} (${files.map(f => f.path).join(' + ')}): ${error.message}`, { cause: error }); }
+        wgslCache.set(cacheKey, optimized);
       }
       if (!optimized.metrics.entrypoints.length) throw Error(`Missing WGSL entrypoint: ${ref.src}`);
       shaderSources[ref.name] = optimized.code;

@@ -120,7 +120,7 @@ Each is compared with what the usual tools do, with the reason for it and its co
 | --- | --- | --- | --- |
 | [Bindings](docs/techniques.md#1-bindings-become-direct-dom-writes) | Virtual DOM or signals at run time | A `switch` of direct DOM writes | No lists, no conditional markup beyond `hidden` |
 | [Initial state](docs/techniques.md#2-the-html-is-the-first-render) | Rendered, then hydrated | Written into the HTML; nothing runs over it again | The state has to be known at build |
-| [Modules](docs/techniques.md#3-modules-stay-modules-and-load-in-tiers) | Bundled into chunks | Kept apart, fetched at once, soon, or on request | More requests, and small files compress worse |
+| [Modules](docs/techniques.md#3-modules-stay-modules-and-load-in-tiers) | Bundled into chunks | Kept apart unless told to merge, fetched at once, soon, or on request | More requests, and small files compress worse |
 | [Early Hints](docs/techniques.md#4-early-hints-come-from-the-module-graph) | Written by hand | `Link` headers generated from the module graph | Only useful on a host that reads `_headers` |
 | [Shaders](docs/techniques.md#5-shaders-are-code-so-they-are-compiled-too) | Shipped as text | Dead code removed, names shortened, loaded lazily | Complete WGSL only, no preprocessor |
 | [Translations](docs/techniques.md#6-translations-are-checked-and-leave-no-runtime) | A runtime and message keys | One page per language; a missing text stops the build | Changed text needs a new translation |
@@ -130,12 +130,12 @@ Each is compared with what the usual tools do, with the reason for it and its co
 
 ## Why it exists
 
-kaim.dev needed three things at once: a first paint within the first round trip, some 350 KB of later code that
+kaim.dev needed three things at once: a first paint within the first round trip, some 390 KB of later code that
 must not delay it, and two languages that cannot drift apart. Each is possible with existing tools. Together they meant
 working around a framework's runtime, its bundler and its translation library, so the parts that mattered were
 written directly.
 
-Built with this version, what its first paint waits for is 10.0 KB in English and 10.3 KB in Polish (Brotli), of
+Built with this version, what its first paint waits for is 10.1 KB in English and 10.5 KB in Polish (Brotli), of
 the 14.6 KB that fit. With the scripts that make it respond, the first screen is 18.4 and 18.8 KB (gzip), without
 fonts and images. A release stops at 19.2 KB. That limit is a ratchet, not a law of the network;
 [where it comes from](docs/techniques.md#where-192-kb-comes-from) is explained too.

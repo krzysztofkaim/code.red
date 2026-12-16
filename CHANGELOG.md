@@ -2,6 +2,16 @@
 
 Before 1.0, a minor version may change the authoring format or the output; every such change is listed here.
 
+## 0.6.0 (2026-12-16)
+
+- `bundles` in a page's configuration merges modules that only one module imports into that module's file. Dynamic
+  imports and worker URLs inside them keep files of their own, and importing a merged module from anywhere else
+  stops the build. It applies to minified builds under Bun; otherwise every module stays a file.
+- `wgslPreserve` keeps the names of chosen shader constants, for a page that edits its compiled shader.
+  `optimizeWGSL` takes the same list as `preserveNames`.
+- A page that uses neither comes out as before: the example and the benchmark page are identical, byte for byte,
+  to what 0.5.0 made of them.
+
 ## 0.5.0 (2026-12-10)
 
 First public version.

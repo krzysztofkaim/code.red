@@ -162,7 +162,8 @@ module once it runs, as everywhere else.
 
 ## 3. Modules stay modules, and load in tiers
 
-**Here.** Every source module becomes one file named after its content. The compiler walks the import graph from
+**Here.** Every source module becomes one file named after its content, unless the page's configuration merges it
+into the only module that imports it ([`bundles`](reference.md#merged-modules)). The compiler walks the import graph from
 the page and sorts it:
 
 | Tier | Which modules | How they are fetched |
@@ -178,13 +179,13 @@ Modules made for another language are never fetched ahead.
 generates `modulepreload` for entry chunks and their direct imports. Astro [prefetches](https://docs.astro.build/en/guides/prefetch/)
 whole pages, on hover by default. Neither sorts what a page loads *later* by itself; that is left to the author.
 
-**Why.** On kaim.dev the first screen is 18 KB and what follows is almost twenty times that. A renderer fetched in the
+**Why.** On kaim.dev the first screen is 18 KB and what follows is over twenty times that. A renderer fetched in the
 wrong tier either delays the text or appears late. The import statements already say which is which.
 
 **Cost.** Two, both real:
 
 - **More requests, and small files compress worse** than one bundle. For a page of ordinary size, a bundle is
-  the better choice.
+  the better choice. `bundles` gives some of that back where several files are always fetched together.
 - **A change travels upwards.** A file's name contains its hash and its importers contain that name, so they
   change with it. Between five consecutive releases of kaim.dev, 5% to 19% of all bytes were fetched again for
   this reason alone.
