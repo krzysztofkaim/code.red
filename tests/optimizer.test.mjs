@@ -138,3 +138,8 @@ test('preserveNames keeps the chosen constants readable and shortens the rest', 
   assert.match(kept, /const WAVES=4/);
   assert.doesNotMatch(kept, /FOAM/);
 });
+
+test('a trailing escaped slash in a regexp does not hide the rest of a minified bundle', () => {
+  const code = String.raw`const webkit=!/Chrome\/|OPR\//.test(ua);import("./gpu.js"); // import("./ignored.js")`;
+  assert.deepEqual(scanModuleImports(code).map(x => x.value), ['./gpu.js']);
+});

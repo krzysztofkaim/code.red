@@ -10,6 +10,9 @@ export function scanModuleImports(source) {
   while (i < source.length) {
     const ch = source[i];
     if (/\s/.test(ch)) { i++; continue; }
+    // Outside strings, templates and comments an escaped slash belongs to a regexp.
+    // In /OPR\// the escaped slash and the closing delimiter must not start a line comment.
+    if (ch === '\\' && source[i + 1] === '/') { i += 2; continue; }
     if (source.startsWith('//', i)) { i=source.indexOf('\n',i+2); if(i<0)i=source.length;continue; }
     if (source.startsWith('/*',i)) {
       const end=source.indexOf('*/',i+2);

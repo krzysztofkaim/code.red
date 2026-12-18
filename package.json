@@ -1,6 +1,6 @@
 {
   "name": "code.red",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "A static-first web compiler that fits the first paint in one round trip: named DOM bindings without a runtime, fingerprinted ES modules, WebGPU shaders and checked translations. No dependencies.",
   "license": "MIT",

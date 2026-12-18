@@ -355,7 +355,7 @@ export async function compileProject(projectRoot, options = {}) {
   }
   const earlyHints = new Map();
 
-  const manifest = { framework: 'code.red', version: '0.6.0', routes: [], assets: [], quality: 'native DPR / no frame cap', optimization: { mode:'semantics-preserving', shaderReports:[], staticElements:0, dynamicElements:0 } };
+  const manifest = { framework: 'code.red', version: '0.6.1', routes: [], assets: [], quality: 'native DPR / no frame cap', optimization: { mode:'semantics-preserving', shaderReports:[], staticElements:0, dynamicElements:0 } };
   // Languages (i18n.mjs): a page naming several ("langs") is built once for each, the first at its own routes, every
   // other under /<lang>/; internal links follow the language they are in. Read every config first, to know the routes.
   const languages = await loadLanguages(sourceRoot);

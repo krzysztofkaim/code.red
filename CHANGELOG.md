@@ -2,6 +2,12 @@
 
 Before 1.0, a minor version may change the authoring format or the output; every such change is listed here.
 
+## 0.6.1 (2026-12-18)
+
+- The module scanner no longer loses the rest of a minified line after a regular expression that ends in an escaped
+  slash (as in `/OPR\//`): imports after it on the same line are found again. Output is otherwise unchanged: the
+  example and the benchmark page are identical, byte for byte, to what 0.6.0 builds.
+
 ## 0.6.0 (2026-12-16)
 
 - `bundles` in a page's configuration merges modules that only one module imports into that module's file. Dynamic
