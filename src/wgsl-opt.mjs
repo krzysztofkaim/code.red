@@ -1,9 +1,10 @@
 /**
  * WGSL analysis and source-level optimization that cannot change what a shader computes. It removes what no entry point
- * reaches and writes the rest shorter: names, types, number literals, blankspace. Numeric operations, precision, order
- * and entry points are left alone; the GPU's own compiler is better at those. The same algorithm as wgslim
+ * reaches and writes the rest shorter: names, types, number literals, redundant parentheses, blankspace. Numeric operations, precision, order
+ * and entry points are left alone; the GPU's own compiler is better at those. The same algorithm as wgslim 0.2.0
  * (https://github.com/krzysztofkaim/wgslim), by the same author, kept here as code of code.red's own.
  */
+import { dropParentheses, shortenComponents } from './wgsl/expressions.mjs';
 import { needsSpace } from './wgsl/lexer.mjs';
 import { isPredeclared, shortNames } from './wgsl/names.mjs';
 import { resolve } from './wgsl/resolver.mjs';
@@ -29,13 +30,14 @@ export function analyzeWGSL(source) {
 }
 
 /**
- * Entry points, overrides, resource bindings and struct members keep their names: the page's JavaScript may use them.
- * @param {{ deadCode?: boolean, minify?: boolean, preserveNames?: string[] }} options `minify: false` leaves names and literals as written
+ * Entry points, overrides and resource bindings keep their names: the page's JavaScript may use them. So do struct
+ * members, unless `members` asks for short ones: only for shaders whose buffers are laid out by hand.
+ * @param {{ deadCode?: boolean, minify?: boolean, members?: boolean, preserveNames?: string[] }} options `minify: false` leaves names and literals as written
  */
-export function optimizeWGSL(source, { deadCode = true, minify = true, preserveNames = [] } = {}) {
-  const before = analyzeWGSL(source), { tokens, items, free } = before.module;
+export function optimizeWGSL(source, { deadCode = true, minify = true, members = false, preserveNames = [] } = {}) {
+  const before = analyzeWGSL(source), { items } = before.module;
   const kept = deadCode ? items.filter(item => before.live.has(item)) : items;
-  const code = print(shorten(tokens, items, kept, free, minify, new Set(preserveNames)));
+  const code = print(shorten(before.module, kept, { minify, members, preserved: new Set(preserveNames) }));
   const after = analyzeWGSL(code);
   if (after.entrypoints.join() !== before.entrypoints.join()) throw Error('WGSL optimizer changed entrypoints');
   return {
@@ -48,10 +50,11 @@ export function optimizeWGSL(source, { deadCode = true, minify = true, preserveN
 }
 
 /** The tokens of the kept items, written as short as they mean the same. */
-function shorten(tokens, items, kept, free, minify, preserved) {
+function shorten({ tokens, items, free, members: memberTokens }, kept, { minify, members, preserved }) {
   const names = new Map(), renamed = new Map();
   if (minify) rename(kept, item => !item.root && !preserved.has(nameOf(item)), free, names);
   for (const [declaration, name] of names) for (const i of declaration.tokens) renamed.set(i, name);
+  if (minify && members) renameMembers(tokens, memberTokens, preserved, renamed);
   const declared = declaredNames(items);
   const out = [];
   for (const { start, end } of kept) {
@@ -78,7 +81,10 @@ function shorten(tokens, items, kept, free, minify, preserved) {
       out.push(minify && token.kind === 'number' ? { ...token, text: shortNumber(token.text) } : token);
     }
   }
-  return out;
+  if (!minify) return out;
+  const short = dropParentheses(out);
+  shortenComponents(short, declared);
+  return short;
 }
 function print(tokens) {
   let code = '';
@@ -105,47 +111,85 @@ function reachable(items, keep) {
   return items.filter((item) => live.has(item));
 }
 /**
- * Chooses the new names. A name is never reused where the old one was visible, and never equals a name
- * that stays, whether the module declares it or WGSL does, so nothing can be shadowed by accident.
+ * Chooses the new names. A local may be called like a global its function does not mention, but a name
+ * is never reused where the old one was visible, and never equals a name that stays, whether the
+ * module declares it or WGSL does, so nothing can be shadowed by accident.
  */
 function rename(items, isRenamed, free, names) {
   const taken = new Set(free);
-  const globals = [];
+  /** Declarations that get one name (members), and the items in which that name is seen. */
+  const globals = new Map();
   for (const item of items) {
-    if (!item.declaration)
-      continue;
-    if (isRenamed(item))
-      globals.push(item.declaration);
-    else
-      taken.add(item.declaration.name);
+    const { declaration } = item;
+    if (!declaration) continue;
+    if (!isRenamed(item)) taken.add(declaration.name);
+    else globals.set(declaration, { uses: declaration.tokens.length, members: [declaration], items: new Set() });
   }
   // Locals get slots: a nested scope counts on from its parent, scopes side by side share.
   const slots = [];
-  const assign = (scope, first) => {
+  const assign = (item, scope, first) => {
     let next = first;
     for (const declaration of scope.declarations) {
-      const slot = slots[next] ?? { uses: 0, members: [] };
+      const slot = slots[next] ?? { uses: 0, members: [], items: new Set() };
       slots[next++] = slot;
       slot.uses += declaration.tokens.length;
       slot.members.push(declaration);
+      slot.items.add(item);
     }
-    for (const child of scope.children)
-      assign(child, next);
+    for (const child of scope.children) assign(item, child, next);
   };
-  for (const { scope } of items)
-    if (scope)
-      assign(scope, 0);
+  for (const item of items) {
+    if (item.scope) assign(item, item.scope, 0);
+    for (const used of item.uses) globals.get(used)?.items.add(item);
+  }
   const pool = shortNames();
+  const seen = new Map(items.map((item) => [item, new Set()]));
+  // Names drawn from the pool that no local, or no global, has been given yet.
+  const unusedBy = { local: new Set(), global: new Set() };
+  const choose = (unused, within) => {
+    const fits = (name) => {
+      for (const item of within) if (seen.get(item)?.has(name)) return false;
+      return true;
+    };
+    for (const name of unused) if (fits(name)) return name;
+    for (;;) {
+      const name = pool.next().value;
+      if (taken.has(name)) continue;
+      unusedBy.local.add(name);
+      unusedBy.global.add(name);
+      if (fits(name)) return name;
+    }
+  };
   const groups = [
-    ...slots,
-    ...globals.map((declaration) => ({ uses: declaration.tokens.length, members: [declaration] })),
-  ].sort((a, b) => b.uses - a.uses);
-  for (const { members } of groups) {
+    ...slots.map((group) => ({ group, unused: unusedBy.local })),
+    ...[...globals.values()].map((group) => ({ group, unused: unusedBy.global })),
+  ].sort((a, b) => b.group.uses - a.group.uses);
+  for (const { group, unused } of groups) {
+    const name = choose(unused, group.items);
+    unused.delete(name);
+    for (const item of group.items) seen.get(item)?.add(name);
+    for (const declaration of group.members) names.set(declaration, name);
+  }
+}
+/** Swizzles, and the members of what `modf`, `frexp` and `atomicCompareExchangeWeak` return. */
+const BUILTIN_MEMBER = /^(?:[xyzw]{1,4}|[rgba]{1,4}|fract|whole|exp|old_value|exchanged)$/;
+/**
+ * Gives members of one name one new name, whatever struct they are in: which struct an expression has
+ * is then no question. A name that WGSL gives members of its own stays.
+ */
+function renameMembers(tokens, { declared, accessed }, keep, renamed) {
+  const members = new Map(), taken = new Set();
+  for (const i of declared) {
+    const name = tokens[i].text;
+    if (BUILTIN_MEMBER.test(name) || keep.has(name)) taken.add(name);
+    else if (!members.get(name)?.push(i)) members.set(name, [i]);
+  }
+  for (const i of accessed) members.get(tokens[i].text)?.push(i);
+  const pool = shortNames();
+  for (const found of [...members.values()].sort((a, b) => b.length - a.length)) {
     let name = pool.next().value;
-    while (taken.has(name))
-      name = pool.next().value;
-    for (const declaration of members)
-      names.set(declaration, name);
+    while (taken.has(name)) name = pool.next().value;
+    for (const i of found) renamed.set(i, name);
   }
 }
 const ELEMENT = { f32: 'f', f16: 'h', i32: 'i', u32: 'u' };

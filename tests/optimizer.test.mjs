@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { parseHtmlAst } from '../src/html-ast.mjs';
 import { optimizeWGSL, analyzeWGSL } from '../src/wgsl-opt.mjs';
 import { resolve } from '../src/wgsl/resolver.mjs';
+import { dropParentheses, shortenComponents } from '../src/wgsl/expressions.mjs';
 import { scanModuleImports } from '../src/js-graph.mjs';
+import { translateCalls, unusedEntries } from '../src/i18n.mjs';
 import { validatePerformanceReport } from '../src/performance.mjs';
 import { compileTemplate } from '../src/compiler.mjs';
 
@@ -48,7 +50,7 @@ test('WGSL optimizer removes what no entry point reaches and keeps what JavaScri
 
 /**
  * What a module says, whatever its names: every reference as the number of the declaration it reaches, every member,
- * builtin and operator as written, types and literals in one spelling.
+ * builtin and operator as written, types and literals in one spelling. (Which parentheses may go has its own tests.)
  */
 function meaning(source) {
   const { tokens, items } = resolve(source), ids = new Map(), out = [];
@@ -71,7 +73,12 @@ test('WGSL minification changes how a real shader is spelt and nothing it says; 
   const source=await readFile(new URL('fixtures/nebula.wgsl',import.meta.url),'utf8');
   const optimized=optimizeWGSL(source,{deadCode:false});
   assert.ok(optimized.metrics.bytesAfter<optimized.metrics.bytesBefore);
-  assert.deepEqual(meaning(optimized.code),meaning(source));
+  // parentheses that change nothing and the points of whole components, left out of the original too, are all that differs
+  const plain=source.replace(/vec([234])<f32>/g,'vec$1f'), short=dropParentheses(resolve(plain).tokens);
+  shortenComponents(short,new Set());
+  const spelt=short.map(t=>t.kind==='number'&&/^\d+\.0$/.test(t.text)?{...t,text:t.text.slice(0,-1)}:t);
+  shortenComponents(spelt,new Set());
+  assert.deepEqual(meaning(optimized.code),meaning(spelt.map(t=>t.text).join(' ')));
   assert.equal(analyzeWGSL(optimized.code).functions,7);
   const nested=optimizeWGSL('/* outer /* inner fn fake() {} */ */ @compute @workgroup_size(1) fn main(){}');
   assert.deepEqual(nested.metrics.entrypoints,['main']);
@@ -81,16 +88,16 @@ test('WGSL minification changes how a real shader is spelt and nothing it says; 
 test('WGSL minification keeps what only looks like a comment, a local or a name', () => {
   const body=code=>optimizeWGSL(`@compute @workgroup_size(1) fn main() { ${code} }`).code.slice('@compute@workgroup_size(1)fn main(){'.length,-1);
   // dividing by what a pointer points at must not open a comment
-  assert.equal(body('var value = 2.0; let pointer = &value; let half = 1.0 / *pointer;'),'var a=2.;let b=&a;let c=1./ *b;');
+  assert.equal(body('var value = 2.0; let pointer = &value; let half = 1.0 / *pointer;'),'var e=2.;let r=&e;let t=1./ *r;');
   // every argument of an attribute is a word of the language, not the parameter of the same name
   assert.match(optimizeWGSL('@fragment fn main(@location(0) @interpolate(perspective, sample) sample: f32, @builtin(position) position: vec4f) { _ = sample * position.x; }').code,
-    /@interpolate\(perspective,sample\)a:f32,@builtin\(position\)b:vec4f\)\{_=a\*b\.x;\}/);
+    /@interpolate\(perspective,sample\)e:f32,@builtin\(position\)r:vec4f\)\{_=e\*r\.x;\}/);
   // a local called like a type or an address space leaves the others what they mean
-  assert.equal(body('{ let f32 = 1; _ = f32; } var value: f32 = 2.0; _ = value;'),'{let b=1;_=b;}var a:f32=2.;_=a;');
+  assert.equal(body('{ let f32 = 1; _ = f32; } var value: f32 = 2.0; _ = value;'),'{let r=1;_=r;}var e:f32=2.;_=e;');
   assert.equal(body('var value = 1; { let function = 2; _ = function; } let pointer: ptr<function, i32> = &value; _ = *pointer;'),
-    'var a=1;{let c=2;_=c;}let b:ptr<function,i32> =&a;_=*b;');
+    'var e=1;{let t=2;_=t;}let r:ptr<function,i32> =&e;_=*r;');
   // what a name refers to follows WGSL's scopes: the initializer still sees the outer one
-  assert.equal(body('let x = 1; { let x = x + 1; _ = x; } _ = x;'),'let a=1;{let b=a+1;_=b;}_=a;');
+  assert.equal(body('let x = 1; { let x = x + 1; _ = x; } _ = x;'),'let e=1;{let r=e+1;_=r;}_=e;');
 });
 
 test('a shader the optimizer cannot read in full stops the build instead of being guessed at', () => {
@@ -142,4 +149,64 @@ test('preserveNames keeps the chosen constants readable and shortens the rest', 
 test('a trailing escaped slash in a regexp does not hide the rest of a minified bundle', () => {
   const code = String.raw`const webkit=!/Chrome\/|OPR\//.test(ua);import("./gpu.js"); // import("./ignored.js")`;
   assert.deepEqual(scanModuleImports(code).map(x => x.value), ['./gpu.js']);
+});
+
+/** The body of a function as the optimizer spells it, with one-letter names of its own (WGSL need not know them). */
+const spelt = code => {
+  const names = [...new Set(code.match(/(?<![\w.])[a-h](?![\w(])/g))], own = `fn f(x:i32)->i32{return x;}fn g(x:bool,y:bool){}`;
+  const out = optimizeWGSL(`${own}@group(0)@binding(0)var<private>v:array<i32,4>;${names.map(n => `@group(0)@binding(1)var<private>${n}:i32;`).join('')}@group(0)@binding(2)var<private>x:i32;@fragment fn main(){${code}}`, { preserveNames: ['f', 'g'] }).code;
+  return out.slice(out.indexOf('fn main(){') + 10, -1);
+};
+
+test('parentheses go where the expression stays the same tree, and stay where it would not or where WGSL asks for them', () => {
+  for (const [from, to] of Object.entries({
+    'if (a < b) { x = (a); }': 'if a<b{x=a;}', 'x = ((a * b)) + (c / d);': 'x=a*b+c/d;', 'x = (a + b) - c;': 'x=a+b-c;',
+    'x = (a < b) && (c > d);': 'x=a<b&&c>d;', 'x = f((a)) + v[(a + 1)];': 'x=f(a)+v[a+1];', 'x = (f(a)).y;': 'x=f(a).y;', 'x = a - (-b);': 'x=a- -b;' })) assert.equal(spelt(from), to);
+  for (const code of ['x=(a+b)*c;', 'x=a-(b-c);', 'x=a/(b*c);', 'x=-(a*b);', 'x=(a&&b)||c;', 'x=(a&b)==c;', 'x=a<<(b+c);', 'x=(a==b)==c;', 'x=(-a).x;', 'x=(a*b)[0];', '(*a).x=1;', 'g((a<b),(c>(d)));']) assert.equal(spelt(code), code);
+});
+
+test('whole components of float vectors need no point; -0. and numbers on their own keep it', () => {
+  for (const [from, to] of Object.entries({
+    'x = vec4<f32>(1.0, -2.0, 0.5, 3f);': 'x=vec4f(1,-2,.5,3);', 'x = vec2f(-0.0, 0.0);': 'x=vec2f(-0.,0);', 'x = vec2f(1.0 / 2.0, f(1.0));': 'x=vec2f(1./2.,f(1.));',
+    'x = vec2(1.0, 2.0);': 'x=vec2(1.,2.);', 'x = vec2f(16777217.0);': 'x=vec2f(16777217.);' })) assert.equal(spelt(from), to);
+});
+
+test('a local may be called like a global its function does not mention, never like one it does', () => {
+  const out = optimizeWGSL('const K = 2; fn twice(x: i32) -> i32 { return x * K; } fn same(x: i32) -> i32 { return x; } @fragment fn main() { let y = K + K + K; _ = twice(y) + same(y); }').code;
+  assert.equal(out, 'const r=2;fn t(e:i32)->i32{return e*r;}fn a(e:i32)->i32{return e;}@fragment fn main(){let e=r+r+r;_=t(e)+a(e);}');
+});
+
+test('names that only look like WGSL\'s own are noticed as missing', () => {
+  for (const use of ['r2', 'rg8', 'textureNoise(1)', 'atomicThing()', 'read(1)']) assert.throws(() => optimizeWGSL(`@fragment fn main() { _ = ${use}; }`), /does not declare/);
+});
+
+test('struct members are shortened only when asked, never a swizzle or a member of a builtin result', () => {
+  const source = `struct Frame { time: f32, x: f32, exp: f32, size: vec2f }
+    @group(0) @binding(0) var<uniform> frame: Frame;
+    @fragment fn main() { _ = frame.time + frame.x + frexp(frame.exp).fract + frame.size.x; }`;
+  assert.match(optimizeWGSL(source).code, /time:f32.*size:vec2f.*frame\.time/);
+  assert.match(optimizeWGSL(source, { members: true }).code, /\{e:f32,x:f32,exp:f32,r:vec2f\}.*_=frame\.e\+frame\.x\+frexp\(frame\.exp\)\.fract\+frame\.r\.x;/);
+});
+
+test('module scanner tells regular expressions, divisions and nested templates apart', () => {
+  const found = code => scanModuleImports(code).map(x => `${x.type} ${x.value}`);
+  for (const before of [`const a = /['"]/;`, `s.replace(/'/g, '');`, 'const a = /`/g;', 'if (a) /"/.test(b);', 'const a = (b) / 2, q = "/";', 'i++ / 2; const q = "/";', 'const a = {} / 1, q = "/";',
+    'const a = `${b ? `<i>${c}\'</i>` : ""}`;', "const a = `${s.replace(/}/g, '')}`;", 'class A { #import() {} }', "const a = { from: './no.js' }; x.import('./no.js');", '/* import("./no.js") */ // import("./no.js")\n'])
+    assert.deepEqual(found(`${before} import('./x.js')`), ['dynamic ./x.js'], before);
+  assert.deepEqual(found("const a = `${await import('./y.js')}`; import './x.js'"), ['dynamic ./y.js', 'static ./x.js']);
+  assert.deepEqual(found("import a, { b } from './x.js'; export * as z from './z.js'; new Worker(new URL('./w.js', import.meta.url))"), ['static ./x.js', 'static ./z.js', 'url ./w.js']);
+  for (const broken of ['const a = "b', 'const a = `b', 'const a = `${b', '/* a']) assert.throws(() => scanModuleImports(broken), /Unterminated/);
+});
+
+test('only calls of t are translated, and what a dictionary no longer needs is known', () => {
+  const dictionary = { Yes: 'Tak', No: 'Nie', Old: 'Stare' };
+  const { code, missing } = translateCalls("// t('comment')\nconst a = \"t('string')\", b = t('Yes'), c = `<b>${t(\"No\")}</b>`, d = x.t('Yes'), e = t('constructor');", dictionary);
+  assert.equal(code, "// t('comment')\nconst a = \"t('string')\", b = t(\"Tak\"), c = `<b>${t(\"Nie\")}</b>`, d = x.t('Yes'), e = t('constructor');");
+  assert.deepEqual(missing, ['constructor']);
+  assert.deepEqual(unusedEntries(dictionary), ['Old']);
+});
+
+test('the content of script, style and textarea is text', () => {
+  const { elements } = parseHtmlAst('<div><script>if (a < b) "</p>"</script><style>a>b{content:"<b>"}</style><textarea><i></textarea><b></b></div>');
+  assert.deepEqual(elements.map(n => n.name), ['div', 'script', 'style', 'textarea', 'b']);
 });

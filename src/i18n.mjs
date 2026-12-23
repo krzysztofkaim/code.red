@@ -18,6 +18,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseHtmlAst, replaceRanges } from './html-ast.mjs';
+import { tokenizeModule } from './js-graph.mjs';
 
 const SKIP = new Set(['script', 'style', 'svg', 'code', 'kbd', 'pre', 'template']);
 const READ = ['aria-label', 'title', 'alt', 'placeholder', 'data-hint', 'aria-description', 'data-layers'];
@@ -34,13 +35,27 @@ export async function loadLanguages(sourceRoot) {
   return { facts, slots, dictionary: async lang => { if (!dictionaries.has(lang)) dictionaries.set(lang, await json(`i18n/${lang}.json`, {})); return dictionaries.get(lang); } };
 }
 
+/** Which entries of a dictionary were asked for: what is left over translates nothing any more. */
+const asked = new WeakMap();
+/** A dictionary's entry, or undefined (a text may well be "constructor"). */
+function entry(dictionary, key) {
+  if (!Object.hasOwn(dictionary, key)) return undefined;
+  if (!asked.has(dictionary)) asked.set(dictionary, new Set());
+  asked.get(dictionary).add(key);
+  return dictionary[key];
+}
+export const unusedEntries = dictionary => Object.keys(dictionary).filter(key => !asked.get(dictionary)?.has(key));
+
+const formats = new Map();
+/** 4,000 · 4000; 18.5 · 18,5 (a formatter is slow to make, and every text asks for one) */
+const numberFormat = lang => formats.get(lang) ?? formats.set(lang, new Intl.NumberFormat(lang === 'en' ? 'en-GB' : lang, { maximumFractionDigits: 2 })).get(lang);
+
 /** {{name}} (or {{a.b}}) from the facts; an unknown name stops the build. */
 export function withFacts(text, facts, where = '', lang = 'en') {
-  const number = new Intl.NumberFormat(lang === 'en' ? 'en-GB' : lang, { maximumFractionDigits: 2 }); // (4,000 · 4000; 18.5 · 18,5)
   return text.replace(/\{\{([\w.]+)\}\}/g, (_, path) => {
     const value = path.split('.').reduce((v, k) => v?.[k], facts);
     if (value === undefined || typeof value === 'object') throw Error(`Unknown fact {{${path}}}${where ? ` in ${where}` : ''}`);
-    return typeof value === 'number' ? number.format(value) : String(value);
+    return typeof value === 'number' ? numberFormat(lang).format(value) : String(value);
   });
 }
 
@@ -90,7 +105,7 @@ export function localize(template, { lang, base, dictionary = {}, facts = {}, sl
   const missing = [], warnings = [], errors = [], edits = [];
   for (const unit of unitsOf(template)) {
     const own = lang === base;
-    const said = own ? unit.key : dictionary[unit.key];
+    const said = own ? unit.key : entry(dictionary, unit.key);
     if (said === undefined) { missing.push(unit.key); continue; }
     if (!own && !unit.attr && bindings(unit.key) !== bindings(said)) errors.push(`${where}: "${unit.key.slice(0, 60)}…" loses or changes its bindings in ${lang}`);
     const text = visible(withFacts(said, facts, where, lang)), was = visible(withFacts(unit.key, facts, where, base));
@@ -106,7 +121,7 @@ export function localize(template, { lang, base, dictionary = {}, facts = {}, sl
 /** A string (a title, a state value) in another language, or undefined when the dictionary has none. */
 export function phrase(text, { lang, base, dictionary = {}, facts = {}, where = '' }) {
   if (typeof text !== 'string' || !hasWords(text)) return text;
-  const said = lang === base ? text : dictionary[normalize(text)];
+  const said = lang === base ? text : entry(dictionary, normalize(text));
   return said === undefined ? undefined : withFacts(said, facts, where, lang);
 }
 
@@ -123,6 +138,11 @@ export function localizeLinks(html, prefix, routes) {
 /** The language a module is for, by its file name (chatter-pl.js is Polish); none for a module shared by all. */
 export const languageOf = (name, langs) => langs.find(lang => name.split('.')[0].endsWith(`-${lang}`)) ?? null;
 
+const ESCAPES = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', v: '\v', 0: '\0' };
+/** A JavaScript string literal's text, decoded by hand (no evaluation): its escapes, and a backslash before a line break as nothing. */
+export const unquote = literal => literal.slice(1, -1).replace(/\\(u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|\r\n|[\s\S])/g, (_, all, cp, u, x) =>
+  cp ? String.fromCodePoint(parseInt(cp, 16)) : u || x ? String.fromCharCode(parseInt(u || x, 16)) : /^[\r\n\u2028\u2029]/.test(all) ? '' : ESCAPES[all] ?? all);
+
 /**
  * A module in another language: the text of every t(…) call (or of the name t is imported under) put in its
  * translation, quoted afresh. Only literal text is translated (single, double or back quotes without ${…}); the
@@ -131,13 +151,14 @@ export const languageOf = (name, langs) => langs.find(lang => name.split('.')[0]
 export function translateCalls(code, dictionary) {
   const names = new Set(['t']);
   for (const m of code.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"][^'"]*i18n\.js['"]/g)) for (const part of m[1].split(',')) { const alias = /\bt\s+as\s+(\w+)/.exec(part); if (alias) names.add(alias[1]); }
-  const missing = [], called = [...names].map(n => n.replace(/\$/g, '\\$')).join('|');
-  const pattern = new RegExp(`(?<![\\w.$])(${called})\\(\\s*('(?:[^'\\\\\\n]|\\\\.)*'|"(?:[^"\\\\\\n]|\\\\.)*"|\`(?:[^\`\\\\$]|\\\\.|\\$(?!\\{))*\`)`, 'g');
-  const out = code.replace(pattern, (all, name, literal) => {
-    const text = Function(`"use strict"; return ${literal};`)();
-    const said = dictionary[text];
-    if (said === undefined) { missing.push(text); return all; }
-    return `${name}(${JSON.stringify(said)}`;
+  const missing = [], tokens = tokenizeModule(code), edits = [];
+  tokens.forEach((token, i) => {
+    const before = tokens[i - 1], text = tokens[i + 2];
+    if (token.kind !== 'word' || !names.has(token.value) || (before?.kind === 'punct' && before.value === '.')) return;
+    if (tokens[i + 1]?.kind !== 'punct' || tokens[i + 1].value !== '(' || !(text?.kind === 'string' || text?.whole)) return;
+    const literal = code.slice(text.start - 1, text.end + 1), key = unquote(literal), said = entry(dictionary, key);
+    if (said === undefined) missing.push(key);
+    else edits.push({ start: text.start - 1, end: text.end + 1, text: JSON.stringify(said) });
   });
-  return { code: out, missing };
+  return { code: replaceRanges(code, edits), missing };
 }

@@ -5,16 +5,21 @@
  * No browser framework runtime, virtual DOM, eval, or runtime HTML templating.
  */
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { cp, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, extname, join, relative, resolve, sep, basename } from 'node:path';
-import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { brotliCompress, brotliCompressSync, constants as zlibConstants, gzip } from 'node:zlib';
 import { parseHtmlAst, elementAttributes, replaceRanges } from './html-ast.mjs';
 import { optimizeWGSL } from './wgsl-opt.mjs';
-import { loadLanguages, localize, phrase, localizeLinks, languageOf, translateCalls } from './i18n.mjs';
+import { loadLanguages, localize, phrase, localizeLinks, languageOf, translateCalls, unusedEntries } from './i18n.mjs';
 import { scanModuleImports } from './js-graph.mjs';
 import { describeExecutionPlan } from './execution-planner.mjs';
 import { finalizeModule, finalizeCss, minifierAvailable } from './minify.mjs';
 
+/** The one place the version is written is package.json. */
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const gzipped = promisify(gzip), brotlied = promisify(brotliCompress);
 const hash = (value) => createHash('sha256').update(value).digest('hex').slice(0, 12);
 const quote = (value) => JSON.stringify(value).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 const escapeHtml = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
@@ -246,14 +251,30 @@ async function filesRecursive(folder) {
   return files;
 }
 
+/**
+ * A folder of this build's own beside dist: two builds at once do not write into each other, and one that fails leaves
+ * nothing. (What a killed build left behind goes with the next one.)
+ */
+async function stagingFor(outDir) {
+  const parent = outDir + '.code-red-temp', alive = pid => { try { return process.kill(pid, 0); } catch (error) { return error.code === 'EPERM'; } };
+  for (const name of await readdir(parent).catch(() => [])) if (!/^\d+-\d+$/.test(name) || !alive(parseInt(name))) await rm(join(parent, name), { recursive: true, force: true });
+  return { staging: join(parent, `${process.pid}-${builds++}`), parent };
+}
+let builds = 0;
+
+/** Builds a project's src and public into dist; resolves to what build-report.json says. */
 export async function compileProject(projectRoot, options = {}) {
+  const root = resolve(projectRoot), outDir = resolve(options.outDir || join(root, 'dist'));
+  if (outDir === root || outDir === resolve(root, 'src') || outDir === '/') throw Error('Unsafe output directory');
+  const { staging, parent } = await stagingFor(outDir);
+  try { return await compileInto(staging, outDir, projectRoot, options); }
+  finally { await rm(staging, { recursive: true, force: true }); await rmdir(parent).catch(() => {}); }
+}
+
+async function compileInto(staging, outDir, projectRoot, options) {
   const root = resolve(projectRoot);
   const sourceRoot = resolve(root, 'src');
   const pagesRoot = join(sourceRoot, 'pages');
-  const outDir = resolve(options.outDir || join(root, 'dist'));
-  if (outDir === root || outDir === sourceRoot || outDir === '/') throw Error('Unsafe output directory');
-  const staging = outDir + '.code-red-temp';
-  await rm(staging, { recursive: true, force: true });
   await mkdir(join(staging, 'assets'), { recursive: true });
   const sourceFiles = await filesRecursive(pagesRoot);
   const pages = sourceFiles.filter(file => file.endsWith('.codered'));
@@ -355,7 +376,7 @@ export async function compileProject(projectRoot, options = {}) {
   }
   const earlyHints = new Map();
 
-  const manifest = { framework: 'code.red', version: '0.6.1', routes: [], assets: [], quality: 'native DPR / no frame cap', optimization: { mode:'semantics-preserving', shaderReports:[], staticElements:0, dynamicElements:0 } };
+  const manifest = { framework: 'code.red', version: VERSION, routes: [], assets: [], quality: 'native DPR / no frame cap', optimization: { mode:'semantics-preserving', shaderReports:[], staticElements:0, dynamicElements:0 } };
   // Languages (i18n.mjs): a page naming several ("langs") is built once for each, the first at its own routes, every
   // other under /<lang>/; internal links follow the language they are in. Read every config first, to know the routes.
   const languages = await loadLanguages(sourceRoot);
@@ -405,10 +426,12 @@ export async function compileProject(projectRoot, options = {}) {
       const wgsl = files.map(f => f.source).join('\n');
       // A shader editor can expose a few named constants in the compiled module.
       const preserveNames = config.wgslPreserve?.[ref.name] ?? [];
-      const cacheKey = JSON.stringify(preserveNames) + '\0' + wgsl;
+      // Buffers laid out by hand never read a member's name: such a page may have them short too ("wgslMembers": "short").
+      const members = config.wgslMembers === 'short';
+      const cacheKey = JSON.stringify([preserveNames, members]) + '\0' + wgsl;
       let optimized = wgslCache.get(cacheKey);
       if (!optimized) {
-        try { optimized = optimizeWGSL(wgsl, { preserveNames }); } catch (error) { throw Error(`shader ${ref.name} (${files.map(f => f.path).join(' + ')}): ${error.message}`, { cause: error }); }
+        try { optimized = optimizeWGSL(wgsl, { preserveNames, members }); } catch (error) { throw Error(`shader ${ref.name} (${files.map(f => f.path).join(' + ')}): ${error.message}`, { cause: error }); }
         wgslCache.set(cacheKey, optimized);
       }
       if (!optimized.metrics.entrypoints.length) throw Error(`Missing WGSL entrypoint: ${ref.src}`);
@@ -418,14 +441,14 @@ export async function compileProject(projectRoot, options = {}) {
       // what the optimizer did to them, as /wgsl.json, fetched only by whoever asks to read them (not a page asset).
       if (config.wgslSource && lang === base) wgslPublic.push({ shader: ref.name, files, metrics: optimized.metrics });
     }
-    if (wgslPublic.length) await writeFile(join(staging, 'wgsl.json'), JSON.stringify({ framework: 'code.red', optimizer: 'wgsl-opt (unreachable declarations removed; whitespace, names, predeclared type aliases and float literals written short; numerics, entrypoints, bindings and struct members untouched)', shaders: wgslPublic }));
+    if (wgslPublic.length) await writeFile(join(staging, 'wgsl.json'), JSON.stringify({ framework: 'code.red', optimizer: 'wgsl-opt (unreachable declarations removed; whitespace, names, predeclared type aliases, number literals and redundant parentheses written short; numerics, entrypoints and bindings untouched; struct members ' + (config.wgslMembers === 'short' ? 'short too' : 'untouched') + ')', shaders: wgslPublic }));
     let compiled;
     try { compiled = compileTemplate(template, state, Object.keys(shaderSources)); }
     catch (error) { throw at(error, relative(projectRoot, page), source, error.directive); }
     // Every r:click names a function of the page's controller: one the <client> never mentions cannot be there.
     if (compiled.actions.length) {
       const controller = await readFile(localFile(page, clientRefs[0].src, sourceRoot), 'utf8');
-      for (const { action } of compiled.actions) if (!new RegExp(`\\b${action}\\b`).test(controller)) throw at(Error(`Missing action: ${action} is not defined in ${clientRefs[0].src}`), relative(projectRoot, page), source, `r:click="${action}"`);
+      for (const { action } of compiled.actions) if (!new RegExp(`(?<![\\w$])${action.replace(/\$/g, '\\$&')}(?![\\w$])`).test(controller)) throw at(Error(`Missing action: ${action} is not defined in ${clientRefs[0].src}`), relative(projectRoot, page), source, `r:click="${action}"`);
     }
     manifest.optimization.staticElements += compiled.analysis.staticElements;
     manifest.optimization.dynamicElements += compiled.analysis.dynamicElements;
@@ -493,6 +516,9 @@ export async function compileProject(projectRoot, options = {}) {
     for (const [lang, keys] of missing) await writeFile(join(reportDir, `i18n-missing-${lang}.json`), JSON.stringify(Object.fromEntries([...keys].map(k => [k, ''])), null, 2) + '\n');
     throw Error([...[...missing].map(([lang, keys]) => `${keys.size} untranslated text${keys.size === 1 ? '' : 's'} for ${lang}: see .code-red/i18n-missing-${lang}.json`), ...problems].join('\n'));
   }
+  // Entries nothing asks for any more: harmless, and worth clearing now and then.
+  manifest.i18n.unused = {};
+  for (const lang of allLangs) { const unused = unusedEntries(await languages.dictionary(lang)); if (unused.length) manifest.i18n.unused[lang] = unused; }
   for (const warning of manifest.i18n.warnings) console.warn(`code.red i18n: ${warning}`);
   const staticDir = join(root, 'public');
   try { if ((await stat(staticDir)).isDirectory()) await cp(staticDir, staging, { recursive: true, force: true }); }
@@ -507,8 +533,9 @@ export async function compileProject(projectRoot, options = {}) {
   manifest.assets = (await readdir(join(staging, 'assets'))).sort();
   // Bytes per asset (raw, gzip -9, brotli q11) beside the module graph below: enough to draw the bundle as a treemap.
   manifest.sizes = Object.fromEntries(await Promise.all(manifest.assets.map(async name => {
-    const bytes = await readFile(join(staging, 'assets', name));
-    return [name, { raw: bytes.length, gzip: gzipSync(bytes, { level: 9 }).length, brotli: brotliCompressSync(bytes, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 } }).length }];
+    const bytes = await readFile(join(staging, 'assets', name)); // (compressed off this thread, several at a time)
+    const [small, smallest] = await Promise.all([gzipped(bytes, { level: 9 }), brotlied(bytes, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 } })]);
+    return [name, { raw: bytes.length, gzip: small.length, brotli: smallest.length }];
   })));
   manifest.optimization.minified = minify;
   manifest.modules = Object.fromEntries([...graph].sort(([a], [b]) => a.localeCompare(b)));

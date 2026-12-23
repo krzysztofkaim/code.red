@@ -2,6 +2,28 @@
 
 Before 1.0, a minor version may change the authoring format or the output; every such change is listed here.
 
+## 0.6.2 (2026-12-23)
+
+- The WGSL optimizer is that of wgslim 0.2.0: names use the letters WGSL uses most, a local may be called like a
+  global its function does not mention, redundant parentheses go, and `vec2f(1., 0.)` becomes `vec2f(1, 0)`. The
+  benchmark's 191 shaders come to 101,198 bytes of gzip instead of 102,282. Names that only look like WGSL's own (`r2`,
+  `textureNoise`) are noticed as missing.
+- `wgslMembers: "short"` shortens struct members too, for shaders whose buffers are laid out by hand.
+  `optimizeWGSL` takes it as `members`.
+- Fixed: a quote or a backquote in a regular expression (`/['"]/`) stopped the build, an import inside `${…}` was
+  refused, and a private method `#import()` was taken for an import. Modules are now read by a tokenizer.
+- Fixed: `t('…')` in a comment or a string asked for a translation, and a text such as `constructor` was taken as
+  translated.
+- Fixed: `<script>`, `<style>`, `<textarea>` and `<title>` in a template were read as markup, and an action whose
+  name holds `$` was reported missing.
+- Fixed: two builds of one project at once wrote into the same folder; a failed one left its folder behind.
+- `preview` answers range requests, which Safari needs to play a film, knows more file types, passes on every
+  `Set-Cookie`, and reads `_headers` again after another process has built.
+- Translations no page uses any more are counted. String literals are decoded without evaluating them.
+- Asset sizes are compressed several at a time, off the main thread: kaim.dev builds in 1.0 to 1.9 s instead of 2.3.
+- A flag without its value, or a port that is not one, is an error.
+- A page without shaders comes out as before: the benchmark page is identical, byte for byte, to what 0.6.1 builds.
+
 ## 0.6.1 (2026-12-18)
 
 - The module scanner no longer loses the rest of a minified line after a regular expression that ends in an escaped

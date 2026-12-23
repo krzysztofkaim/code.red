@@ -1,14 +1,15 @@
 /**
- * WGSL tokens. The same algorithm as wgslim (https://github.com/krzysztofkaim/wgslim), by the same
- * author, kept here as code of code.red's own: the compiler has no dependencies.
+ * WGSL tokens. From wgslim 0.2.0 (https://github.com/krzysztofkaim/wgslim), by the same author,
+ * kept here as code of code.red's own: the compiler has no dependencies.
  */
-/** Thrown when the input is not something code.red can read as WGSL. Nothing is ever guessed. */
+/** Thrown when the input is not something wgslim can read as WGSL. Nothing is ever guessed. */
 export class WgslSyntaxError extends SyntaxError {
   name = 'WgslSyntaxError';
   /** 1-based line of the offending character. */
   line;
   /** 1-based column of the offending character, in UTF-16 code units. */
   column;
+
   constructor(message, source, offset) {
     const before = source.slice(0, offset).split(LINE_BREAK);
     const line = before.length;
@@ -18,13 +19,17 @@ export class WgslSyntaxError extends SyntaxError {
     this.column = column;
   }
 }
+
 const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
 const BLANKSPACE = /[\t\n\v\f\r \u0085\u200e\u200f\u2028\u2029]+/y;
 const LINE_COMMENT = /\/\/[^\n\v\f\r\u0085\u2028\u2029]*/y;
 const COMMENT_EDGE = /\/\*|\*\//g;
 const WORD = /[_\p{XID_Start}]\p{XID_Continue}*/uy;
-const NUMBER = /0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)(?:[pP][+-]?\d+[fh]?|[iu])?|(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?[iufh]?/y;
-const PUNCTUATION = /<<=|>>=|->|\+\+|--|&&|\|\||==|!=|<=|>=|<<|>>|[-+*/%&|^]=|[-+*/%&|^~!=<>()[\]{}.,:;@]/y;
+const NUMBER =
+  /0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)(?:[pP][+-]?\d+[fh]?|[iu])?|(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?[iufh]?/y;
+const PUNCTUATION =
+  /<<=|>>=|->|\+\+|--|&&|\|\||==|!=|<=|>=|<<|>>|[-+*/%&|^]=|[-+*/%&|^~!=<>()[\]{}.,:;@]/y;
+
 /** Splits WGSL into tokens, following sections 3.2 to 3.7 of the specification. */
 export function tokenize(source) {
   const tokens = [];
@@ -63,33 +68,29 @@ export function tokenize(source) {
   }
   return tokens;
 }
+
 /** Block comments nest in WGSL. */
 function endOfBlockComment(source, start) {
   let depth = 0;
   COMMENT_EDGE.lastIndex = start;
   for (let edge = COMMENT_EDGE.exec(source); edge; edge = COMMENT_EDGE.exec(source)) {
     depth += edge[0] === '/*' ? 1 : -1;
-    if (depth === 0)
-      return COMMENT_EDGE.lastIndex;
+    if (depth === 0) return COMMENT_EDGE.lastIndex;
   }
   throw new WgslSyntaxError('unterminated block comment', source, start);
 }
+
 /** Whether two neighbouring tokens would read differently with nothing between them. */
 export function needsSpace(left, right) {
   if (left.kind !== 'punctuation') {
-    if (right.kind === 'punctuation')
-      return false;
+    if (right.kind === 'punctuation') return false;
     return left.kind === 'number' || !right.text.startsWith('.');
   }
-  if (right.kind === 'number')
-    return left.text === '.';
-  if (right.kind === 'word')
-    return false;
-  if (left.start + left.text.length === right.start)
-    return false; // as it was written
+  if (right.kind === 'number') return left.text === '.';
+  if (right.kind === 'word') return false;
+  if (left.start + left.text.length === right.start) return false; // as it was written
   const joined = left.text + right.text;
-  if (joined.startsWith('//') || joined.startsWith('/*'))
-    return true;
+  if (joined.startsWith('//') || joined.startsWith('/*')) return true;
   PUNCTUATION.lastIndex = 0;
   return PUNCTUATION.exec(joined)?.[0] !== left.text;
 }

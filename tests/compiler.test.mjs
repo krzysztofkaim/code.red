@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { compileProject, compileTemplate, generateBootstrap, parseAttrs } from '../src/compiler.mjs';
+import { compileProject, compileTemplate, generateBootstrap, parseAttrs, VERSION } from '../src/compiler.mjs';
+import { rangeOf } from '../src/server.mjs';
 
 const example = '<button r:click="increase" r:pressed="paused" r:text="label">fallback</button><aside r:show="visible" hidden>HI</aside>';
 
@@ -242,4 +243,28 @@ test('private modules merge only in production and cannot be shared outside a bu
     await writeFile(join(client, 'late.js'), "export { go } from './private.js';");
     await assert.rejects(compileProject(root), /Private bundle member imported outside/);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('builds side by side keep apart, and a failed one leaves nothing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'code-red-'));
+  try {
+    await mkdir(join(root, 'src/pages'), { recursive: true });
+    const page = template => writeFile(join(root, 'src/pages/index.codered'), `<config>{"title":"T","state":{}}</config>\n<client src="../a.js" />\n<template>${template}</template>`);
+    await writeFile(join(root, 'src/a.js'), 'export const setup = () => ({ $go() {} });');
+    await page('<button r:click="$go">x</button>');
+    const [one] = await Promise.all([compileProject(root), compileProject(root, { outDir: join(root, 'other'), reportDir: join(root, 'other-report') }), compileProject(root, { outDir: join(root, 'other2'), reportDir: join(root, 'other-report2') })]);
+    assert.equal(one.version, VERSION);
+    assert.deepEqual(await readdir(join(root, 'dist/assets')), await readdir(join(root, 'other/assets')));
+    await page('<button r:click="$gone">x</button>');
+    await assert.rejects(compileProject(root), /Missing action: \$gone/);
+    assert.deepEqual((await readdir(root)).filter(name => name.includes('temp')), []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('the preview sends the part of a file a player asks for', () => {
+  assert.deepEqual(rangeOf('bytes=0-1', 10), { from: 0, to: 1 });
+  assert.deepEqual(rangeOf('bytes=4-', 10), { from: 4, to: 9 });
+  assert.deepEqual(rangeOf('bytes=-3', 10), { from: 7, to: 9 });
+  assert.deepEqual(rangeOf('bytes=5-99', 10), { from: 5, to: 9 });
+  for (const none of [undefined, 'bytes=-', 'bytes=12-', 'items=0-1']) assert.equal(rangeOf(none, 10), null);
 });

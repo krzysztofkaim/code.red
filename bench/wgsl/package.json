@@ -1,1 +1,1 @@
-{"name":"bench-wgsl","private":true,"type":"module","dependencies":{"wgslender":"^1.6.0","wgslim":"^0.1.0"}}
+{"name":"bench-wgsl","private":true,"type":"module","dependencies":{"wgslender":"^1.6.0","wgslim":"^0.2.0"}}

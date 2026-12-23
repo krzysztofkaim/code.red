@@ -25,7 +25,7 @@ test('a page is static HTML: no inline script, no directive left, nothing to hyd
 }));
 
 test('both languages are whole, and links stay inside their language', () => withExample(async (folder, report) => {
-  assert.deepEqual(report.i18n, { languages: ['en', 'pl'], warnings: [] });
+  assert.deepEqual(report.i18n, { languages: ['en', 'pl'], warnings: [], unused: {} });
   const html = await readFile(join(folder, 'dist/pl/index.html'), 'utf8');
   assert.match(html, /<html lang="pl">/);
   assert.match(html, /do 8 fal/);

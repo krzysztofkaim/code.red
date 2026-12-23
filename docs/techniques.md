@@ -33,7 +33,7 @@ and its stylesheet. Scripts are modules, which never hold up a paint, and fonts 
 arrive. Every build prints where each page stands, in Brotli at the level a CDN would use on the fly:
 
 ```text
-/: 6 bindings, 4 actions, 1 shaders, first paint 1250 B in 1 request
+/: 6 bindings, 4 actions, 1 shaders, first paint 1249 B in 1 request
 ```
 
 A page over the limit is named, with the limit beside it. The TLS record, at most 16 KB, is sometimes quoted as
@@ -90,12 +90,12 @@ A visitor far from any edge is in one of the lower rows and does wait longer, an
 `103` for every request. For a site whose visitors mostly arrive over slow connections and read one page, or whose
 host sends no Early Hints, inlining is the right choice. The example in this repository does it.
 
-### Where 19.2 KB comes from
+### Where 19.3 KB comes from
 
-kaim.dev also holds its first screen, scripts included, to 19.2 KB of gzip. That number is not a property of the
+kaim.dev also holds its first screen, scripts included, to 19.3 KB of gzip. That number is not a property of the
 network, and it was not calculated. It is a ratchet: the first limit was 24 KB, it was tightened once the
 site had become smaller, and since then it has been raised in small steps, each a decision written into that
-site's changelog (17.5, 18.5, 19, 19.1, 19.2). Its use is that the first
+site's changelog (17.5, 18.5, 19, 19.1, 19.2, 19.3). Its use is that the first
 screen cannot grow unnoticed.
 
 What can be calculated is whether the number is harmless:
@@ -103,7 +103,7 @@ What can be calculated is whether the number is harmless:
 | | Bytes sent by then | What has to be there |
 | --- | ---: | --- |
 | After 1 round trip | 14,600 | HTML and styles: 10.0 KB in English, 10.3 KB in Polish |
-| After 2 round trips | 43,800 | The scripts of the first screen as well: 19.2 KB at most |
+| After 2 round trips | 43,800 | The scripts of the first screen as well: 19.3 KB at most |
 
 The live site adds about 0.5 KB of metadata and up to 1.7 KB of response headers to the first row, and still fits.
 
@@ -179,7 +179,7 @@ Modules made for another language are never fetched ahead.
 generates `modulepreload` for entry chunks and their direct imports. Astro [prefetches](https://docs.astro.build/en/guides/prefetch/)
 whole pages, on hover by default. Neither sorts what a page loads *later* by itself; that is left to the author.
 
-**Why.** On kaim.dev the first screen is 18 KB and what follows is over twenty times that. A renderer fetched in the
+**Why.** On kaim.dev the first screen is 19 KB and what follows is over twenty times that. A renderer fetched in the
 wrong tier either delays the text or appears late. The import statements already say which is which.
 
 **Cost.** Two, both real:
@@ -215,9 +215,10 @@ headers of the final response.
 ## 5. Shaders are code, so they are compiled too
 
 **Here.** WGSL goes through a lexer and a resolver that follows the specification's scoping rules. Declarations no
-entry point reaches are removed; names, types and number literals are written in their shortest form. Entry
-points, bindings, overrides and struct members keep their names, since JavaScript refers to them. Numbers,
-precision and the order of operations are never touched. The result is a module imported lazily, so no shader
+entry point reaches are removed; names, types and number literals are written in their shortest form, and
+parentheses that change nothing are left out. Entry points, bindings and overrides keep their names, since
+JavaScript refers to them. So do struct members, unless the page says its buffers are laid out by hand
+([`wgslMembers`](reference.md#configuration)). Numbers, precision and the order of operations are never touched. The result is a module imported lazily, so no shader
 is on the critical path. A shader that cannot be read in full stops the build.
 
 **Elsewhere.** Bundlers import `.wgsl` files as strings. Minifying them takes a separate tool.
@@ -227,9 +228,9 @@ Over 191 shaders from public projects that every tool accepts:
 | | Bytes | gzip | Brotli |
 | --- | ---: | ---: | ---: |
 | As written | 491,366 | 170,025 | 150,818 |
-| wgslender | 234,429 | 107,655 | 94,811 |
-| **code.red** | **230,490** | **102,282** | **90,657** |
-| wgslim | 230,490 | 102,282 | 90,657 |
+| wgslender 1.6.0 | 234,429 | 107,655 | 94,811 |
+| **code.red** | **229,167** | **101,198** | **90,119** |
+| wgslim 0.2.0 | 229,167 | 101,198 | 90,119 |
 
 The last two are equal because they are the same algorithm by the same author. [wgslim](https://github.com/krzysztofkaim/wgslim)
 is the package, tested against real GPU compilers; code.red keeps its own copy because it has no dependencies.
@@ -285,7 +286,8 @@ checked against the very numbers the site states.
 
 **Here.** Files are read in a fixed order and nothing depends on the time or the machine's paths. CI builds the
 example twice and compares every file by SHA-256. A build is written beside the old one and takes its place only
-when it is complete, so a failed build leaves the last good one alone.
+when it is complete, so a failed build leaves the last good one alone. Two builds at once do not meet: each has a
+folder of its own until then.
 
 **Elsewhere.** Good bundlers are deterministic too: the Astro project in [bench/page](../bench/page) also came out
 identical twice. The difference is that here it is a test, not an assumption.

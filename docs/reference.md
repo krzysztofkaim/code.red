@@ -63,6 +63,7 @@ Other folders under `src` are named as you like. Files are referred to by relati
 | `output` | A file name such as `404.html`, in place of a route |
 | `bundles` | Modules merged into the one that imports them, [see below](#merged-modules) |
 | `wgslPreserve` | Shader constants that keep their names, by shader: `{ "sea": ["WAVES"] }` |
+| `wgslMembers` | `"short"` shortens the names of struct members too. Only for shaders whose buffers are laid out by hand: nothing can look a member up by name afterwards |
 | `wgslSource` | `true` also writes the shaders as authored to `/wgsl.json` |
 
 ### Directives
@@ -137,8 +138,9 @@ A module split into several files for the reader's sake can still travel as one:
 - `chatter-pl.js` beside `chatter.js` takes its place in the Polish build.
 - Links between pages are pointed at the same language.
 - Missing texts are written to `.code-red/i18n-missing-pl.json`.
+- Translations nothing asks for any more are counted after the build and listed in its report (`i18n.unused`).
 
-`t('…')` is found by its spelling, in comments as well.
+`t('…')` is found by its spelling, in code only: not in comments, strings or as a method (`x.t('…')`).
 
 ## Command line
 
@@ -150,7 +152,7 @@ bun bin/code-red.mjs build --project examples/tide
 | --- | --- |
 | `build` | Writes `dist` and `.code-red/build-report.json` |
 | `dev` | Builds, serves and rebuilds on change |
-| `preview` | Serves the last build as production would, with `_headers` applied |
+| `preview` | Serves the last build as production would, with `_headers` applied and range requests answered |
 | `analyze` | Builds and prints what the compiler did |
 | `perf-check --report file.json` | Compares a measured report with a budget (`--budget file.json`) |
 

@@ -7,6 +7,8 @@
  * parser): malformed nesting fails the build instead of being "fixed" at runtime.
  */
 const VOID = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
+/** Elements whose content is text, whatever it looks like. */
+const RAW = new Set(['script', 'style', 'textarea', 'title']);
 const space = c => c === ' ' || c === '\n' || c === '\t' || c === '\r' || c === '\f';
 const nameChar = c => c !== undefined && /[\w:.-]/.test(c);
 
@@ -94,6 +96,12 @@ export function parseHtmlAst(source) {
       stack.at(-1).children.push(node);
       elements.push(node);
       if (!node.selfClosing) stack.push(node);
+      if (!node.selfClosing && RAW.has(name) && !stack.some(n => n.name === 'svg')) {
+        const end = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
+        end.lastIndex = openEnd;
+        i = end.exec(source)?.index ?? source.length;
+        continue;
+      }
     }
     i = openEnd;
   }
@@ -104,13 +112,15 @@ export function parseHtmlAst(source) {
 /** Stable replacements applied backwards; each replacement is [start,end,text]. */
 export function replaceRanges(source, edits) {
   const ordered = edits.toSorted((a, b) => b.start - a.start || b.end - a.end);
-  let last = source.length + 1;
+  const pieces = [];
+  let last = source.length;
   for (const edit of ordered) {
-    if (edit.start < 0 || edit.end > source.length || edit.end > last) throw Error('Overlapping AST edits');
-    source = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
+    if (edit.start < 0 || edit.end > last) throw Error('Overlapping AST edits');
+    pieces.push(source.slice(edit.end, last), edit.text);
     last = edit.start;
   }
-  return source;
+  pieces.push(source.slice(0, last));
+  return pieces.reverse().join('');
 }
 
 export function elementAttributes(node) {

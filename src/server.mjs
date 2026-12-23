@@ -11,7 +11,8 @@ const mime = {
   '.mjs':'text/javascript; charset=utf-8', '.css':'text/css; charset=utf-8',
   '.wgsl':'text/plain; charset=utf-8', '.json':'application/json; charset=utf-8',
   '.webm':'audio/webm', '.m4a':'audio/mp4', '.mp3':'audio/mpeg', '.svg':'image/svg+xml', '.txt':'text/plain; charset=utf-8', '.png':'image/png',
-  '.webp':'image/webp', '.ico':'image/x-icon'
+  '.webp':'image/webp', '.ico':'image/x-icon', '.jpg':'image/jpeg', '.jpeg':'image/jpeg', '.avif':'image/avif', '.gif':'image/gif', '.mp4':'video/mp4',
+  '.woff2':'font/woff2', '.wasm':'application/wasm', '.pdf':'application/pdf', '.xml':'application/xml; charset=utf-8', '.webmanifest':'application/manifest+json; charset=utf-8'
 };
 const devScript = `<script type="module" src="/__code_red_dev.js"></script>`;
 
@@ -46,6 +47,14 @@ export function headersFor(rules, pathname, { local = true } = {}) {
   return out;
 }
 
+/** The part of a file a player asks for ("bytes=0-1"): Safari plays no film from a server that cannot send one. */
+export function rangeOf(header, size) {
+  const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(header ?? '') ?? [];
+  if (!from && !to) return null;
+  const start = from ? +from : Math.max(0, size - to), end = from && to ? Math.min(+to, size - 1) : size - 1;
+  return start <= end ? { from: start, to: end } : null;
+}
+
 /** The assets binding, locally: a built page by its path ("/cv/" is cv/index.html). */
 async function builtPage(output, pathname) {
   const file = resolve(output, '.' + pathname, pathname.endsWith('/') ? 'index.html' : '');
@@ -55,11 +64,10 @@ async function builtPage(output, pathname) {
   return missing ? new Response(missing, { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8' } }) : new Response('Not found', { status: 404 });
 }
 
-/** The paths a project runs its Worker first for (wrangler.jsonc assets.run_worker_first), read once. */
-let firstRules = null;
-const workerFirst = directory => (firstRules ??= readFileAsync(join(directory, 'wrangler.jsonc')).then(String)
+/** The paths a project runs its Worker first for (wrangler.jsonc assets.run_worker_first). */
+const workerFirst = directory => readFileAsync(join(directory, 'wrangler.jsonc')).then(String)
   .then(text => JSON.parse(text.replace(/\/\*[^]*?\*\//g, '').replace(/(^|[^:"])\/\/.*$/gm, '$1')).assets?.run_worker_first ?? [])
-  .then(rules => (Array.isArray(rules) ? rules.filter(rule => rule !== '/') : []), () => []));
+  .then(rules => (Array.isArray(rules) ? rules.filter(rule => rule !== '/') : []), () => []);
 
 /** The site's own 404 page (a root 404.html), as the edge answers a miss with it ("not_found_handling": "404-page"). */
 const notFoundPage = output => readFileAsync(join(output, '404.html')).catch(() => null);
@@ -89,6 +97,7 @@ export async function startServer({ root, port = 4322, dev = true, open = false 
   const directory = resolve(root);
   const output = join(directory, 'dist');
   let revision = 0, bindings = null;
+  const firstRules = workerFirst(directory);
   let currentBuild = Promise.resolve();
   const subscriptions = new Set();
   const build = () => {
@@ -104,11 +113,11 @@ export async function startServer({ root, port = 4322, dev = true, open = false 
   else if (!(await statAsync(join(output, 'index.html')).catch(() => null))) {
     throw Error('Build output missing. Run code.red build first.');
   }
-  let headerCache = { revision: -1, rules: [] };
+  // Read again whenever a build (this server's or another process's) has written them anew: the preload links name its files.
+  let headerCache = { written: -1, rules: [] };
   const loadHeaderRules = async () => {
-    if (headerCache.revision === revision) return headerCache.rules;
-    const text = await statAsync(join(output, '_headers')).then(() => readFileAsync(join(output, '_headers')).then(String), () => '');
-    headerCache = { revision, rules: parseHeadersFile(text) };
+    const file = join(output, '_headers'), written = await statAsync(file).then(s => s.mtimeMs, () => 0);
+    if (headerCache.written !== written) headerCache = { written, rules: parseHeadersFile(written ? String(await readFileAsync(file)) : '') };
     return headerCache.rules;
   };
   const http = createServer(async (req, res) => {
@@ -128,7 +137,7 @@ export async function startServer({ root, port = 4322, dev = true, open = false 
     // Edge routes: /api/* goes to the project's Worker (worker/index.js) exactly as at the edge, and so does any
     // other path the project runs its Worker first for (wrangler.jsonc run_worker_first) that has no built file.
     // request.cf is simulated only when CODE_RED_CF_LAT/LON are set.
-    if (pathname.startsWith('/api/') || (await workerFirst(directory)).some(rule => rule.endsWith('*') ? pathname.startsWith(rule.slice(0, -1)) : pathname === rule) && !(await statAsync(resolve(output, '.' + pathname)).catch(() => null))) {
+    if (pathname.startsWith('/api/') || (await firstRules).some(rule => rule.endsWith('*') ? pathname.startsWith(rule.slice(0, -1)) : pathname === rule) && !(await statAsync(resolve(output, '.' + pathname)).catch(() => null))) {
       const workerFile = join(directory, 'worker', 'index.js');
       if (await statAsync(workerFile).catch(() => null)) {
         const { default: worker } = await import(workerFile);
@@ -136,7 +145,8 @@ export async function startServer({ root, port = 4322, dev = true, open = false 
           ...(['GET', 'HEAD'].includes(req.method) ? {} : { body: Readable.toWeb(req), duplex: 'half' }) });
         if (process.env.CODE_RED_CF_LAT) Object.defineProperty(request, 'cf', { value: { latitude: process.env.CODE_RED_CF_LAT, longitude: process.env.CODE_RED_CF_LON } });
         const response = await worker.fetch(request, { ...await (bindings ??= localBindings(directory)), ASSETS: { fetch: asset => builtPage(output, new URL(asset.url).pathname) } });
-        res.writeHead(response.status, Object.fromEntries(response.headers));
+        const cookies = response.headers.getSetCookie(); // (each its own header, not one joined by commas)
+        res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...(cookies.length ? { 'set-cookie': cookies } : {}) });
         res.end(Buffer.from(await response.arrayBuffer()));
         return;
       }
@@ -160,7 +170,11 @@ export async function startServer({ root, port = 4322, dev = true, open = false 
       const rules = await loadHeaderRules();
       const headers = { 'Content-Type': mime[extname(file)] || 'application/octet-stream', ...headersFor(rules, pathname) };
       if (dev) headers['cache-control'] = 'no-store';
-      res.writeHead(200, headers);
+      headers['Accept-Ranges'] = 'bytes';
+      const range = rangeOf(req.headers.range, data.length);
+      if (range) { headers['Content-Range'] = `bytes ${range.from}-${range.to}/${data.length}`; data = data.subarray(range.from, range.to + 1); }
+      headers['Content-Length'] = data.length;
+      res.writeHead(range ? 206 : 200, headers);
       if (req.method === 'HEAD') res.end(); else res.end(data);
     } catch (error) {
       const missing = error.code === 'ENOENT' ? await notFoundPage(output) : null;
